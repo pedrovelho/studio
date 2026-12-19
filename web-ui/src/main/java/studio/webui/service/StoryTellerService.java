@@ -30,6 +30,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 public class StoryTellerService implements IStoryTellerService {
@@ -44,6 +45,9 @@ public class StoryTellerService implements IStoryTellerService {
     private FsStoryTellerAsyncDriver fsDriver;
     private Device device;
     private Device fsDevice;
+
+    // UUIDs of packs currently being uploaded to the FS device (prevents concurrent duplicate uploads)
+    private final Set<String> uploadsInProgress = ConcurrentHashMap.newKeySet();
 
 
     public StoryTellerService(EventBus eventBus, DatabaseMetadataService databaseMetadataService) {
@@ -300,6 +304,9 @@ public class StoryTellerService implements IStoryTellerService {
                     if (matched.isPresent()) {
                         LOGGER.error("Cannot add pack to device because the pack already exists on the device");
                         return Optional.empty();
+                    } else if (!uploadsInProgress.add(uuid)) {
+                        LOGGER.error("Cannot add pack to device because the same pack is already being transferred");
+                        return Optional.empty();
                     } else {
                         String transferId = UUID.randomUUID().toString();
                         try {
@@ -318,6 +325,7 @@ public class StoryTellerService implements IStoryTellerService {
                                     LOGGER.info("Pack added.");
                                 }
                             }).whenComplete((status, t) -> {
+                                uploadsInProgress.remove(uuid);
                                 // Handle failure
                                 if (t != null) {
                                     LOGGER.error("Failed to add pack to device", t);
@@ -331,6 +339,7 @@ public class StoryTellerService implements IStoryTellerService {
                                 }
                             });
                         } catch (Exception e) {
+                            uploadsInProgress.remove(uuid);
                             LOGGER.error("Failed to add pack to device", e);
                             // Send event on eventbus to signal transfer failure
                             eventBus.send("storyteller.transfer." + transferId + ".done", new JsonObject().put("success", false));

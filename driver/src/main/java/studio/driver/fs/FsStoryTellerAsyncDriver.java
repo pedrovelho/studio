@@ -493,8 +493,11 @@ public class FsStoryTellerAsyncDriver {
                         return readPackIndex()
                                 .thenCompose(packUUIDs -> {
                                     try {
-                                        // Add UUID in packs index
-                                        packUUIDs.add(UUID.fromString(uuid));
+                                        // Add UUID in packs index (unless already present, e.g. re-upload)
+                                        UUID packUUID = UUID.fromString(uuid);
+                                        if (!packUUIDs.contains(packUUID)) {
+                                            packUUIDs.add(packUUID);
+                                        }
                                         // Write pack index
                                         return writePackIndex(packUUIDs)
                                                 .thenApply(ok -> {
@@ -561,7 +564,7 @@ public class FsStoryTellerAsyncDriver {
                                             byte[] ciphered = CipherUtils.cipherFirstBlockCommonKey(Files.readAllBytes(s));
                                             Files.write(d, ciphered);
                                         } else {
-                                            Files.copy(s, d);
+                                            Files.copy(s, d, StandardCopyOption.REPLACE_EXISTING);
                                         }
                                     } else {    // Download
                                         byte[] deciphered = CipherUtils.decipherFirstBlockCommonKey(Files.readAllBytes(s));
@@ -581,7 +584,7 @@ public class FsStoryTellerAsyncDriver {
                                     }
                                 }
                             } else {
-                                Files.copy(s, d);
+                                Files.copy(s, d, StandardCopyOption.REPLACE_EXISTING);
                             }
 
                             // Compute progress and speed
