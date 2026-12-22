@@ -67,6 +67,46 @@
     grid-template-columns: repeat(auto-fit, minmax(365px, 1fr));
 }
 
+.library-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 30px 10px;
+}
+.library-loading p {
+    margin-top: 15px;
+    font-weight: bold;
+    font-size: 150%;
+}
+.spinner {
+    display: inline-block;
+    border-style: solid;
+    border-color: rgba(40, 44, 52, 0.15);
+    border-top-color: #30acaa;
+    border-radius: 50%;
+    animation: library-spin 0.9s linear infinite;
+}
+.spinner-small {
+    width: 14px;
+    height: 14px;
+    border-width: 3px;
+    margin-left: 8px;
+    vertical-align: middle;
+}
+.library-loading .spinner {
+    width: 56px;
+    height: 56px;
+    border-width: 6px;
+}
+@keyframes library-spin {
+    to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation-duration: 3s;
+    }
+}
+
 .editor-actions {
     padding: 10px;
 }

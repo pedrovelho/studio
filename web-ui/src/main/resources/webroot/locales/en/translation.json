@@ -29,6 +29,7 @@
       "packs": {
         "length" : "Number of packs:"
       },
+      "loading": "Loading library...",
       "empty": {
         "header": "No story packs in library, yet.",
         "link1": "Create a new story pack",

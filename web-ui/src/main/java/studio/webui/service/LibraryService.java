@@ -34,10 +34,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -86,72 +92,76 @@ public class LibraryService {
     }
 
     public JsonArray packs() {
+        // Collect all streamed packs, grouped by UUID
+        Map<String, List<JsonObject>> groups = new LinkedHashMap<>();
+        streamPacks(pack -> groups.computeIfAbsent(pack.getString("uuid"), k -> new ArrayList<>()).add(pack));
+        return new JsonArray(
+                groups.entrySet().stream()
+                        .map(entry -> {
+                            List<JsonObject> packs = entry.getValue();
+                            // Sort packs by timestamp descending
+                            packs.sort((a, b) -> Long.compare(b.getLong("timestamp"), a.getLong("timestamp")));
+                            return new JsonObject().put("uuid", entry.getKey()).put("packs", new JsonArray(packs));
+                        })
+                        .collect(Collectors.toList())
+        );
+    }
+
+    /**
+     * Read the local library pack by pack, handing each pack's metadata to the consumer as soon as it is read.
+     * Archive packs come first, newest first, so that the unofficial metadata database is refreshed from the most
+     * recent archive of each UUID before any other pack with that UUID is sent.
+     */
+    public void streamPacks(Consumer<JsonObject> onPack) {
         // Check that local library folder exists
         File libraryFolder = new File(libraryPath());
         if (!libraryFolder.exists() || !libraryFolder.isDirectory()) {
-            return new JsonArray();
-        } else {
-            // First, refresh unofficial database with metadata from archive packs
-            try (Stream<Path> paths = Files.walk(Paths.get(libraryPath()), 1)) {
-                paths
-                        .filter(Files::isRegularFile)
-                        .filter(path -> path.toString().endsWith(".zip"))
-                        .map(p -> cachedPacks.get(p, this::readPackFile))
-                        .filter(Optional::isPresent)
-                        .map(Optional::get)
-                        // Group packs by UUID
-                        .collect(Collectors.groupingBy(p -> p.getMetadata().getUuid()))
-                        .entrySet()
-                        .forEach(entry -> {
-                            List<LibraryPack> packs = entry.getValue();
-                            packs.sort((a, b) -> Long.compare(b.getTimestamp(), a.getTimestamp()));
-                            LOGGER.debug("Refreshing metadata for pack `" + entry.getKey() + "` from file `" + packs.get(0).getPath() + "`");
-                            this.readPackFile(packs.get(0).getPath()).ifPresent(
-                                    meta -> databaseMetadataService.refreshUnofficialMetadata(
-                                            new DatabasePackMetadata(
-                                                    meta.getMetadata().getUuid(),
-                                                    meta.getMetadata().getTitle(),
-                                                    meta.getMetadata().getDescription(),
-                                                    Optional.ofNullable(meta.getMetadata().getThumbnail()).map(thumb -> "data:image/png;base64," + Base64.getEncoder().encodeToString(thumb)).orElse(null),
-                                                    false
-                                            )
-                                    )
-                            );
-                        });
-            } catch (IOException e) {
-                LOGGER.error("Failed to read packs from local library", e);
-                throw new RuntimeException(e);
-            }
+            return;
+        }
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(Paths.get(libraryPath()), 1)) {
+            paths = walk
+                    .filter(path -> !path.equals(Paths.get(libraryPath())))
+                    .sorted(Comparator
+                            .comparing((Path path) -> !(Files.isRegularFile(path) && path.toString().endsWith(".zip")))
+                            .thenComparing(Comparator.comparingLong(this::lastModified).reversed()))
+                    .collect(Collectors.toList());
+        } catch (IOException e) {
+            LOGGER.error("Failed to read packs from local library", e);
+            throw new RuntimeException(e);
+        }
 
-            // List pack files in library folder
-            try (Stream<Path> paths = Files.walk(Paths.get(libraryPath()), 1)) {
-                return new JsonArray(
-                        paths
-                                .filter(path -> !path.equals(Paths.get(libraryPath())))
-                                .map(p -> cachedPacks.get(p, this::readPackFile))
-                                .filter(Optional::isPresent)
-                                .map(Optional::get)
-                                // Group packs by UUID
-                                .collect(Collectors.groupingBy(p -> p.getMetadata().getUuid()))
-                                .entrySet().stream()
-                                .collect(Collectors.toMap(
-                                        Map.Entry::getKey,
-                                        entry -> new JsonArray(
-                                                entry.getValue().stream()
-                                                        // Sort packs by timestamp descending
-                                                        .sorted((a,b) -> Long.compare(b.getTimestamp(), a.getTimestamp()))
-                                                        .map(this::getPackMetadata)
-                                                        .collect(Collectors.toList())
-                                        )
-                                ))
-                                .entrySet().stream()
-                                .map(entry -> new JsonObject().put("uuid", entry.getKey()).put("packs", entry.getValue()))
-                                .collect(Collectors.toList())
-                );
-            } catch (IOException e) {
-                LOGGER.error("Failed to read packs from local library", e);
-                throw new RuntimeException(e);
+        Set<String> refreshedUuids = new HashSet<>();
+        for (Path path : paths) {
+            Optional<LibraryPack> maybePack = cachedPacks.get(path, this::readPackFile);
+            if (maybePack.isEmpty()) {
+                continue;
             }
+            LibraryPack pack = maybePack.get();
+            String uuid = pack.getMetadata().getUuid();
+            // Refresh unofficial database with metadata from the newest archive pack of each UUID
+            if (Files.isRegularFile(path) && path.toString().endsWith(".zip") && refreshedUuids.add(uuid)) {
+                LOGGER.debug("Refreshing metadata for pack `" + uuid + "` from file `" + path + "`");
+                StoryPackMetadata meta = pack.getMetadata();
+                databaseMetadataService.refreshUnofficialMetadata(
+                        new DatabasePackMetadata(
+                                meta.getUuid(),
+                                meta.getTitle(),
+                                meta.getDescription(),
+                                Optional.ofNullable(meta.getThumbnail()).map(thumb -> "data:image/png;base64," + Base64.getEncoder().encodeToString(thumb)).orElse(null),
+                                false
+                        )
+                );
+            }
+            onPack.accept(getPackMetadata(pack));
+        }
+    }
+
+    private long lastModified(Path path) {
+        try {
+            return Files.getLastModifiedTime(path).toMillis();
+        } catch (IOException e) {
+            return 0L;
         }
     }
 

@@ -11,7 +11,7 @@ import {Mutex, withTimeout} from 'async-mutex';
 import IssueReportToast from "../components/IssueReportToast";
 import PackDiagramModel from "../components/diagram/models/PackDiagramModel";
 import {fetchDeviceInfos, fetchDevicePacks, addFromLibrary, removeFromDevice, reorderPacks, addToLibrary} from '../services/device';
-import {fetchLibraryInfos, fetchLibraryPacks, downloadFromLibrary, uploadToLibrary, convertInLibrary, removeFromLibrary} from '../services/library';
+import {fetchLibraryInfos, fetchLibraryPacks, streamLibraryPacks, downloadFromLibrary, uploadToLibrary, convertInLibrary, removeFromLibrary} from '../services/library';
 import {fetchEvergreenInfos, fetchEvergreenLatestRelease, fetchEvergreenAnnounce} from '../services/evergreen';
 import {generateFilename, sortPacks} from "../utils/packs";
 import {readFromArchive} from "../utils/reader";
@@ -23,26 +23,61 @@ const mutex = withTimeout(new Mutex(), 100);
 export const actionLoadLibrary = (t) => {
     return dispatch => {
         let toastId = toast(t('toasts.library.loading'), { autoClose: false });
+        dispatch(setLibraryLoading(true));
         return fetchLibraryInfos()
             .then(metadata => {
                 console.log("fetching library packs...");
                 toast.update(toastId,{ render: t('toasts.library.fetching') });
-                return fetchLibraryPacks()
-                    .then(packs => {
-                        toast.update(toastId, { type: toast.TYPE.INFO, render: t('toasts.library.fetched', { count: packs.length }), autoClose: 5000 });
-                        dispatch(setLibrary(metadata, packs));
+                dispatch(setLibrary(metadata, []));
+                // Show packs as they are read, flushing them in small batches to limit re-renders
+                let pending = [];
+                let count = 0;
+                let flushTimer = null;
+                const flush = () => {
+                    flushTimer = null;
+                    if (pending.length > 0) {
+                        dispatch(addLibraryPacks(pending));
+                        pending = [];
+                    }
+                };
+                return streamLibraryPacks(pack => {
+                    pending.push(pack);
+                    count++;
+                    if (!flushTimer) {
+                        flushTimer = setTimeout(flush, 100);
+                    }
+                })
+                    .then(() => {
+                        clearTimeout(flushTimer);
+                        flush();
+                        dispatch(setLibraryLoading(false));
+                        toast.update(toastId, { type: toast.TYPE.INFO, render: t('toasts.library.fetched', { count }), autoClose: 5000 });
                     })
                     .catch(e => {
+                        clearTimeout(flushTimer);
+                        flush();
                         console.error('failed to fetch library packs', e);
+                        dispatch(setLibraryLoading(false));
                         toast.update(toastId, { type: toast.TYPE.ERROR, render: <IssueReportToast content={<>{t('toasts.library.fetchingFailed')}</>} error={e} />, autoClose: false });
                     });
             })
             .catch(e => {
                 console.error('failed to fetch library infos', e);
+                dispatch(setLibraryLoading(false));
                 toast.update(toastId, { type: toast.TYPE.ERROR, render: <IssueReportToast content={<>{t('toasts.library.loadingFailed')}</>} error={e} />, autoClose: false });
             });
     }
 };
+
+export const addLibraryPacks = (packs) => ({
+    type: 'ADD_LIBRARY_PACKS',
+    packs
+});
+
+export const setLibraryLoading = (loading) => ({
+    type: 'SET_LIBRARY_LOADING',
+    loading
+});
 
 export const setLibrary = (metadata, packs) => ({
     type: 'SET_LIBRARY',

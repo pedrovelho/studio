@@ -29,6 +29,7 @@
       "packs": {
         "length" : "Nombre de packs :"
       },
+      "loading": "Chargement de la bibliothèque...",
       "empty": {
         "header": "Aucun pack d'histoires dans la bibliothèque.",
         "link1": "Créez un nouveau pack d'histoires",

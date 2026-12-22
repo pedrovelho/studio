@@ -8,6 +8,7 @@ package studio.webui.api;
 
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -42,6 +43,28 @@ public class LibraryController {
                     .putHeader("content-type", "application/json")
                     .end(Json.encode(libraryPacks));
         });
+
+        // Local library packs, streamed one by one as newline-delimited JSON, ending with a status line
+        router.get("/packs/stream").blockingHandler(ctx -> {
+            HttpServerResponse response = ctx.response()
+                    .setChunked(true)
+                    .putHeader("content-type", "application/x-ndjson");
+            try {
+                libraryService.streamPacks(pack -> {
+                    if (!response.closed()) {
+                        response.write(pack.encode() + "\n");
+                    }
+                });
+                if (!response.closed()) {
+                    response.end(new JsonObject().put("done", true).encode() + "\n");
+                }
+            } catch (Exception e) {
+                LOGGER.error("Failed to stream packs from local library", e);
+                if (!response.closed()) {
+                    response.end(new JsonObject().put("error", String.valueOf(e.getMessage())).encode() + "\n");
+                }
+            }
+        }, false);
 
         // Local library pack download
         router.post("/download").blockingHandler(ctx -> {

@@ -16,6 +16,49 @@ export const fetchLibraryPacks = () => {
         .then(handleJsonOrError);
 };
 
+// Read library packs one by one as the server sends them (newline-delimited JSON).
+// Calls onPack(pack) for each pack and resolves once the server says it is done.
+export const streamLibraryPacks = async (onPack) => {
+    const response = await fetch('http://localhost:8080/api/library/packs/stream');
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(response.statusText + ': ' + errorText);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let done = false;
+    const handleLine = (line) => {
+        if (!line.trim()) {
+            return;
+        }
+        const message = JSON.parse(line);
+        if (message.error !== undefined) {
+            throw new Error(message.error);
+        } else if (message.done) {
+            done = true;
+        } else {
+            onPack(message);
+        }
+    };
+    for (;;) {
+        const { value, done: streamEnded } = await reader.read();
+        if (streamEnded) {
+            break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+            handleLine(buffer.slice(0, newline));
+            buffer = buffer.slice(newline + 1);
+        }
+    }
+    handleLine(buffer + decoder.decode());
+    if (!done) {
+        throw new Error('Library packs stream ended unexpectedly');
+    }
+};
+
 export const downloadFromLibrary = async (uuid, path) => {
     return await fetch('http://localhost:8080/api/library/download', {
         method: "POST",

@@ -485,7 +485,7 @@ class PackLibrary extends React.Component {
                     <div className="header">
                         <h4>{t('library.local.title')}</h4>
                         {this.state.library.metadata && <div><strong>{t('library.local.path')}</strong> {this.state.library.metadata.path}</div>}
-                        <div><strong>{t('library.local.packs.length')}</strong> { this.state.library.packs.length || '-' }</div>
+                        <div><strong>{t('library.local.packs.length')}</strong> { this.state.library.packs.length || '-' }{this.state.library.loading && this.state.library.packs.length > 0 && <span className="spinner spinner-small" title={t('library.local.loading')} />}</div>
                         <input type="file" id="upload" style={{visibility: 'hidden', position: 'absolute'}} onChange={this.packAddFileSelected} />
                         <span title={t('library.local.addPack')} className="btn btn-default glyphicon glyphicon-import" onClick={this.showAddFileSelector}/>
                         <div className="editor-actions">
@@ -495,7 +495,11 @@ class PackLibrary extends React.Component {
                     <div className={`library-dropzone ${this.state.dragging === 'device-pack' ? 'highlighted-dropzone' : ''}`}
                          onDrop={this.onDropPackIntoLibrary}
                          onDragOver={event => { event.preventDefault(); }}>
-                        {this.state.library.packs.length === 0 && <div className="empty">
+                        {this.state.library.loading && this.state.library.packs.length === 0 && <div className="library-loading" role="status" aria-live="polite">
+                            <div className="spinner" aria-hidden="true" />
+                            <p>{t('library.local.loading')}</p>
+                        </div>}
+                        {!this.state.library.loading && this.state.library.packs.length === 0 && <div className="empty">
                             <p>{t('library.local.empty.header')}</p>
                         </div>}
                         {this.state.library.packs.length > 0 && <div className="pack-grid">
