@@ -19,6 +19,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 public class ImageConversion {
@@ -27,6 +28,9 @@ public class ImageConversion {
     private static final String PNG_FORMAT = "PNG";
 
     private static final String BITMAP_RLE4_COMPRESSION = "BI_RLE4";
+
+    public static final int FS_IMAGE_WIDTH = 320;
+    public static final int FS_IMAGE_HEIGHT = 240;
 
     public static byte[] anyToBitmap(byte[] data) throws IOException {
         return convertImage(data, BITMAP_FORMAT);
@@ -60,6 +64,11 @@ public class ImageConversion {
 
     public static byte[] anyToRLECompressedBitmap(byte[] data) throws IOException {
         BufferedImage inputImage = ImageIO.read(new ByteArrayInputStream(data));
+        if (inputImage == null) {
+            throw new IOException("Failed to read image");
+        }
+        // Device requires 320x240 images
+        inputImage = fitImage(inputImage, FS_IMAGE_WIDTH, FS_IMAGE_HEIGHT);
         // Redraw image to remove potential alpha channel, and to used indexed colors
         BufferedImage redrawn = redrawIndexedImage(inputImage);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -74,6 +83,41 @@ public class ImageConversion {
         }
         // BMPImageWriter outputs wrong padding on absolute-mode chunks that needs to be fixed
         return fixRLE4Padding(output.toByteArray());
+    }
+
+    /**
+     * Check whether the given data is a 4-bits depth / RLE-encoded BMP of the size required by the device.
+     */
+    public static boolean isDeviceReadyBitmap(byte[] data) {
+        if (data == null || data.length < 34 || data[0] != 'B' || data[1] != 'M') {
+            return false;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        return bb.getShort(28) == 0x0004 && bb.getInt(30) == 0x00000002
+                && bb.getInt(18) == FS_IMAGE_WIDTH && bb.getInt(22) == FS_IMAGE_HEIGHT;
+    }
+
+    /**
+     * Scale image to fit within the given dimensions (keeping aspect ratio), centered on a black background.
+     */
+    private static BufferedImage fitImage(BufferedImage inputImage, int width, int height) {
+        int srcW = inputImage.getWidth();
+        int srcH = inputImage.getHeight();
+        if (srcW == width && srcH == height) {
+            return inputImage;
+        }
+        double scale = Math.min((double) width / srcW, (double) height / srcH);
+        int w = Math.max(1, (int) Math.round(srcW * scale));
+        int h = Math.max(1, (int) Math.round(srcH * scale));
+        BufferedImage resized = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g2d = resized.createGraphics();
+        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g2d.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g2d.setColor(Color.BLACK);
+        g2d.fillRect(0, 0, width, height);
+        g2d.drawImage(inputImage, (width - w) / 2, (height - h) / 2, w, h, null);
+        g2d.dispose();
+        return resized;
     }
 
     private static byte[] fixRLE4Padding(byte[] image) throws IOException {

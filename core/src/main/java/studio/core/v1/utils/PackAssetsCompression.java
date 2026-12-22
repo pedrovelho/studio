@@ -160,9 +160,9 @@ public class PackAssetsCompression {
                 byte[] imageData = node.getImage().getRawData();
                 String assetHash = DigestUtils.sha1Hex(imageData);
                 if (assets.get(assetHash) == null) {
-                    // Convert to 4-bits depth / RLE encoding BMP
-                    if (!"image/bmp".equals(node.getImage().getMimeType()) || imageData[28] != 0x04 || imageData[30] != 0x02) {
-                        LOGGER.fine("Converting image asset `" + node.getImage().getName() + "` into 4-bits/RLE BMP");
+                    // Convert to 4-bits depth / RLE encoding 320x240 BMP
+                    if (!"image/bmp".equals(node.getImage().getMimeType()) || !ImageConversion.isDeviceReadyBitmap(imageData)) {
+                        LOGGER.fine("Converting image asset `" + node.getImage().getName() + "` into 4-bits/RLE 320x240 BMP");
                         imageData = ImageConversion.anyToRLECompressedBitmap(imageData);
                     }
                     assets.put(assetHash, imageData);
